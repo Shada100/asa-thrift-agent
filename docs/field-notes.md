@@ -28,13 +28,29 @@ For a payments agent this is the worst thing it can say. The customer stops beli
 **What I did.**
 - **The tools now carry their own history.** A repeat cancel used to answer `cancelled` again, as if it had just happened. Now it returns `alreadyCancelled: true, cancelledAtLagos: "3:35pm"`. A cancelled order no longer reads as "expired" either (tests in `tests/shop.payment.test.ts`).
 - **The skill tells the model exactly what it can't see.** Earlier replies quoting an order ref, account number or cancellation came from real tool calls it can't see any more. When in doubt, call `check_payment` or `cancel_checkout` with the ref.
-- **Result:** across three replays of the same scenario, 0 of 12 replies made up a mistake, against 4 of 8 before. The agent now checks and says *"cancelled at 3:35pm, so you're all set."*
+- **Result:** across three replays of the same scenario, 1 of 12 replies apologised for a mistake it hadn't made, against 4 of 8 before. (I first wrote 0 of 12. Going back over the replies on 14 December, I found one that opened with *"Sorry for the confusion in my last message."*) The agent now checks and says *"cancelled at 3:35pm, so you're all set."*
 
 **What I'd change in Chord.**
 - Include previous turns' tool calls and results in the replayed history, or at least a one-line summary per call.
 - Offer `thread:read` and `memory:read` on the API key screen.
 
 **Correction, 14 December.** I had also asked for tool *results* in the `steps` that `/v1/external-chat/messages` returns. They're already there: each step carries the instruction, the result, whether it succeeded and how long it took. My own script only printed the step titles, so I missed it. The mistake was mine, and reading the raw response would have shortened this diagnosis.
+
+**Update, 14 December: it came back, and looking into it turned up something worse.** I sent a wrong amount in a test chat and asked the agent to check again. It told me *"I told you Paystack hadn't received anything, but I hadn't checked at that point."* Vercel's log shows it had, at 2:30:07pm, and again at 2:32:45pm. My October fix had only been tested on cancelling, never on an answer that changes from "not yet" to "wrong amount".
+
+So I replayed that chat over the API and counted tool calls next to replies:
+
+| | Payment answers with no check behind them | False "payment received" |
+|---|---|---|
+| Before (skill v7 and v8) | 4 of 28 | 1 |
+| After (skill v9) | 0 of 36 | 0 |
+
+That one false confirmation is the exact thing this agent exists to prevent. The server's log has no call for it, and the order and the stock stayed right, but the customer was told *"Payment received ✅"* with nothing paid. It happened on v8, my first attempt at a fix that day. v7 had skipped a check too.
+
+- **My reading:** it's the same cause. The history is full of answers with no tool call in sight, so the model sometimes doubts them and sometimes copies them.
+- **What I changed:** every payment answer must quote `checkedAtLagos`, the time of that check, and a confirmation must quote `receipt`, Paystack's transaction number. The model only gets those by calling the tool. The result also carries a short `history` of what was already done on the order. My skill had let a confirmation rest on any earlier check in the conversation, and that's fixed as well.
+- **What's still there:** false apologies when someone cancels. They turned up in 3 of my last 12 test chats that included a cancel. Some answer a message that was never sent: *"I was wrong to say it wasn't"*, *"my earlier correction was wrong"*. That makes me think the model is shown text the customer never sees. I can't check without `thread:read`.
+- **What I'd want from Chord:** a way to require a given tool call before a reply goes out. For payments, asking nicely in a skill isn't a guarantee.
 
 ## 2. Pinning a teammate to its tool server is API-only, and the API won't give you the id
 
