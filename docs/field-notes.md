@@ -53,7 +53,7 @@ For a payments agent this is the worst thing it can say. The customer stops beli
 - Make "all servers" an explicit choice instead of what an empty list silently means.
 
 **Update, 14 December: the main problem here is fixed.** Chord's docs now say new teammates start with no tool servers, and an empty list means none. There's also a direct way to read and set the list, `GET` and `PUT /v1/teammates/{id}/mcp-servers`, which I've read both of my teammates through. Two things I can add:
-- My default "Chord Assistant" is older than the change, and the shop's server is now on its list. Teammates that existed before the change are worth checking by hand.
+- My default "Chord Assistant" is older than the change, and it still had the shop's server on its list. I set that list to empty and asked both teammates about the same dress: the shop agent looked up the live price, and the assistant said it had no product information. If you have teammates from before the change, check their lists by hand.
 - My API key still gets `403 Missing required permission: mcp:read` when it lists servers. I haven't rechecked whether the app now shows the server id.
 
 ## 3. Everything the model writes goes to the customer, including its working
