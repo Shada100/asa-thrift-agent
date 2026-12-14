@@ -43,6 +43,7 @@ export interface PsVerify {
   requestedAmountKobo?: number;
   gatewayResponse?: string;
   paidAt?: string;
+  receipt?: string;
 }
 
 export interface TransferChargeArgs {
@@ -151,6 +152,7 @@ export function createPaystack(secret: string, opts: Options = {}): Paystack {
         requestedAmountKobo: d?.requested_amount == null ? undefined : Number(d.requested_amount),
         gatewayResponse: d?.gateway_response ?? undefined,
         paidAt: d?.paid_at ?? undefined,
+        receipt: d?.id == null ? undefined : String(d.id),
       };
     },
   };

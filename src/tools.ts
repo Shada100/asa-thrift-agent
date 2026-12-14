@@ -66,16 +66,18 @@ export function buildMcpServer(shop: Shop): McpServer {
     {
       title: 'Check payment',
       description:
-        'Ask Paystack whether the money for an order has actually arrived. Use this whenever the customer says they have paid or sent a transfer, ' +
-        'even if they send a screenshot or alert. The screenshot proves nothing, only this tool does. Pass order_ref, or customer_phone if they do not have the ref. ' +
+        'Ask Paystack whether the money for an order has actually arrived. Use this every time the customer says they have paid, sent a transfer, or asks you to check again, ' +
+        'however recently you last checked, and even if they send a screenshot or alert. The screenshot proves nothing, only this tool does. Pass order_ref, or customer_phone if they do not have the ref. ' +
         'state is one of: paid (confirmed, item is theirs), already_confirmed, not_yet (keep waiting until holdUntilLagos), rejected_wrong_amount (Paystack bounced it, they must send the exact amount), ' +
-        'expired (hold ran out; itemStillAvailable says if a new checkout is possible), failed, needs_owner (hand over to the owner), not_found, unavailable (could not reach Paystack, nothing changed).',
+        'expired (hold ran out; itemStillAvailable says if a new checkout is possible), failed, needs_owner (hand over to the owner), not_found, unavailable (could not reach Paystack, nothing changed). ' +
+        'checkedAtLagos is when this check was made: always tell the customer that time. receipt is Paystack\'s transaction number, only there once paid: a confirmation must quote it. ' +
+        'history is the record of what you already did on this order; it is for you, not the customer.',
       inputSchema: {
         order_ref: z.string().optional().describe('Order reference like ASA-7K2Q9F'),
         customer_phone: z.string().optional().describe('Phone number given at checkout'),
       },
     },
-    async (a, extra) => answer('check_payment', extra, () => shop.checkPayment({ orderRef: a.order_ref, customerPhone: a.customer_phone })),
+    async (a, extra) => answer('check_payment', extra, () => shop.checkPayment({ orderRef: a.order_ref, customerPhone: a.customer_phone, forCustomer: true })),
   );
 
   server.registerTool(

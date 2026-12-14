@@ -114,6 +114,7 @@ export class FakePaystack implements Paystack {
       amountKobo: c.paidKobo ?? c.amountKobo,
       requestedAmountKobo: c.amountKobo,
       gatewayResponse: c.gateway ?? (c.status === 'success' ? 'Approved' : 'Awaiting Transfer'),
+      receipt: '6684511155', // paystack gives the transaction an id from the start, paid or not
     };
   }
 }

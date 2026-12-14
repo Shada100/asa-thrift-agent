@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Redis } from '@upstash/redis';
-import type { Order } from './types.js';
+import type { Order, PastCheck } from './types.js';
 
 export interface Store {
   getOrder(ref: string): Promise<Order | null>;
@@ -14,6 +14,10 @@ export interface Store {
   withLock<T>(key: string, fn: () => Promise<T>, opts?: LockOptions): Promise<T | 'locked'>;
   markRejected(ref: string, reason: string, at: string): Promise<void>;
   getRejected(ref: string): Promise<Rejection | null>;
+  // the last answer the agent got for an order. kept apart from the order so noting it can't
+  // overwrite a payment that lands at the same moment.
+  noteCheck(ref: string, check: PastCheck): Promise<void>;
+  lastCheck(ref: string): Promise<PastCheck | null>;
 }
 
 export interface LockOptions {
@@ -40,6 +44,7 @@ export class MemoryStore implements Store {
   private seen = new Set<string>();
   private locks = new Set<string>();
   private rejected = new Map<string, Rejection>();
+  private checks = new Map<string, PastCheck>();
 
   async getOrder(ref: string) {
     const o = this.orders.get(ref);
@@ -90,6 +95,14 @@ export class MemoryStore implements Store {
 
   async getRejected(ref: string) {
     return this.rejected.get(ref) ?? null;
+  }
+
+  async noteCheck(ref: string, check: PastCheck) {
+    this.checks.set(ref, check);
+  }
+
+  async lastCheck(ref: string) {
+    return this.checks.get(ref) ?? null;
   }
 }
 
@@ -156,5 +169,13 @@ export class RedisStore implements Store {
     const v = await this.redis.get<Rejection | string>(`rejected:${ref}`);
     // early records were plain strings
     return typeof v === 'string' ? { reason: v } : (v ?? null);
+  }
+
+  async noteCheck(ref: string, check: PastCheck) {
+    await this.redis.set(`checked:${ref}`, check, { ex: MONTH });
+  }
+
+  async lastCheck(ref: string) {
+    return (await this.redis.get<PastCheck>(`checked:${ref}`)) ?? null;
   }
 }

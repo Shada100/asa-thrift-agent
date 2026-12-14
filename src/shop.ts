@@ -2,14 +2,15 @@ import type { Config } from './config.js';
 import { lagosTime, newOrderRef, normalisePhone, normaliseRef } from './ids.js';
 import { PaystackError, type Paystack, type PsProduct, type PsVerify } from './paystack.js';
 import type { Store } from './store.js';
-import type { CheckoutResult, Item, Order, PaymentResult } from './types.js';
+import type { CheckoutResult, Item, Order, PaymentResult, PaymentState } from './types.js';
 
 export type * from './types.js';
 
 export interface Shop {
   findItems(query: string): Promise<Item[]>;
   startCheckout(a: { itemId: number; customerName: string; customerPhone: string }): Promise<CheckoutResult>;
-  checkPayment(a: { orderRef?: string; customerPhone?: string }): Promise<PaymentResult>;
+  // forCustomer: the agent is asking because a customer did, so remember what we told it
+  checkPayment(a: { orderRef?: string; customerPhone?: string; forCustomer?: boolean }): Promise<PaymentResult>;
   cancelCheckout(orderRef: string): Promise<PaymentResult>;
   sweepExpired(): Promise<number>;
 }
@@ -46,6 +47,17 @@ function tokens(text: string): string[] {
 }
 
 const naira = (kobo: number) => kobo / 100;
+
+// how an earlier answer reads back in an order's history
+const SAID: Partial<Record<PaymentState, string>> = {
+  not_yet: 'nothing had arrived yet',
+  rejected_wrong_amount: 'a transfer of the wrong amount had bounced',
+  paid: 'the payment had arrived',
+  already_confirmed: 'the payment had arrived',
+  expired: 'the hold had run out',
+  failed: 'the payment had failed',
+  cancelled: 'the order had been cancelled',
+};
 
 export function createShop({ paystack, store, config, now = () => new Date() }: Deps): Shop {
   function itemFrom(p: PsProduct, holds: Order[]): Item {
@@ -255,6 +267,12 @@ export function createShop({ paystack, store, config, now = () => new Date() }: 
 
   const facts = (o: Order) => ({ orderRef: o.ref, item: o.productName, amountNaira: naira(o.amountKobo) });
   const expired = (o: Order) => now().getTime() >= new Date(o.expiresAt).getTime();
+  const confirmed = (o: Order): PaymentResult => ({
+    state: 'already_confirmed',
+    ...facts(o),
+    ...(o.receipt ? { receipt: o.receipt } : {}),
+    message: 'This payment was already confirmed.',
+  });
   const busy: PaymentResult = { state: 'unavailable', message: 'This order is being updated right now. Try again in a moment.' };
   const notFound: PaymentResult = { state: 'not_found', message: 'No order found. Ask for the order reference or the phone number used at checkout.' };
 
@@ -278,7 +296,7 @@ export function createShop({ paystack, store, config, now = () => new Date() }: 
   // the only place an order becomes paid, and only from Paystack's own answer
   function settle(ref: string, v: PsVerify): Promise<PaymentResult> {
     return underOrderLock(ref, async (o) => {
-      if (o.state === 'paid') return { state: 'already_confirmed', ...facts(o), message: 'This payment was already confirmed.' };
+      if (o.state === 'paid') return confirmed(o);
       if (o.state === 'needs_owner') return { state: 'needs_owner', ...facts(o), message: o.note ?? 'The owner is handling this order.' };
       if (v.amountKobo < o.amountKobo) {
         return sendToOwner(o, `Paystack shows ${naira(v.amountKobo)} paid against ${naira(o.amountKobo)}. The owner needs to sort this out.`);
@@ -289,8 +307,8 @@ export function createShop({ paystack, store, config, now = () => new Date() }: 
         if (took === 'none_left') return sendToOwner(o, 'Paid after the hold expired and the item has since gone to someone else. The owner must arrange a refund.');
         if (took === 'failed') return sendToOwner(o, 'Paid after the hold expired and the stock could not be checked. The owner must confirm the item by hand.');
       }
-      await store.putOrder({ ...o, state: 'paid' });
-      return { state: 'paid', ...facts(o), message: `Paystack confirmed ${naira(o.amountKobo)} received. The item is sold to this customer.` };
+      await store.putOrder({ ...o, state: 'paid', ...(v.receipt ? { receipt: v.receipt } : {}) });
+      return { state: 'paid', ...facts(o), ...(v.receipt ? { receipt: v.receipt } : {}), message: `Paystack confirmed ${naira(o.amountKobo)} received. The item is sold to this customer.` };
     });
   }
 
@@ -322,7 +340,7 @@ export function createShop({ paystack, store, config, now = () => new Date() }: 
   }
 
   async function checkOne(o: Order): Promise<PaymentResult> {
-    if (o.state === 'paid') return { state: 'already_confirmed', ...facts(o), message: 'This payment was already confirmed.' };
+    if (o.state === 'paid') return confirmed(o);
     if (o.state === 'needs_owner') return { state: 'needs_owner', ...facts(o), message: o.note ?? 'The owner is handling this order.' };
 
     const v = await verifyOrUnavailable(o);
@@ -364,7 +382,36 @@ export function createShop({ paystack, store, config, now = () => new Date() }: 
     return { state: 'expired', ...facts(o), itemStillAvailable: r.available, message: 'The hold ran out before Paystack received the money. The account number no longer works.' };
   }
 
-  async function checkPayment(a: { orderRef?: string; customerPhone?: string }): Promise<PaymentResult> {
+  // the agent can read its old replies but not the tool calls behind them, so when an answer
+  // changes it tends to decide it never checked and says sorry for it. this is its proof.
+  async function withHistory(r: PaymentResult, noteIt: boolean): Promise<PaymentResult> {
+    if (!r.orderRef) return r;
+    try {
+      const [o, last] = await Promise.all([store.getOrder(r.orderRef), store.lastCheck(r.orderRef)]);
+      const lines: string[] = [];
+      if (o) lines.push(`You opened this checkout at ${lagosTime(o.createdAt)}; the account number you gave is real.`);
+      if (last && SAID[last.state]) {
+        lines.push(`You last checked with Paystack at ${lagosTime(last.at)} and ${SAID[last.state]}. That answer was correct at the time.`);
+      }
+      if (noteIt && SAID[r.state]) await store.noteCheck(r.orderRef, { at: now().toISOString(), state: r.state });
+      return lines.length ? { ...r, history: lines.join(' ') } : r;
+    } catch (err) {
+      // nice to have, never worth losing the actual answer over
+      console.error(`history failed for ${r.orderRef}`, err);
+      return r;
+    }
+  }
+
+  async function checkPayment(a: { orderRef?: string; customerPhone?: string; forCustomer?: boolean }): Promise<PaymentResult> {
+    const r = await withHistory(await findAndCheck(a), a.forCustomer === true);
+    return r.state === 'not_found' ? r : { ...r, checkedAtLagos: lagosTime(now().toISOString()) };
+  }
+
+  async function cancelCheckout(orderRef: string): Promise<PaymentResult> {
+    return withHistory(await cancelOne(orderRef), false);
+  }
+
+  async function findAndCheck(a: { orderRef?: string; customerPhone?: string }): Promise<PaymentResult> {
     const ref = a.orderRef ? normaliseRef(a.orderRef) : null;
     if (ref) {
       const o = await store.getOrder(ref);
@@ -388,7 +435,7 @@ export function createShop({ paystack, store, config, now = () => new Date() }: 
     return pick ? checkOne(pick) : notFound;
   }
 
-  async function cancelCheckout(orderRef: string): Promise<PaymentResult> {
+  async function cancelOne(orderRef: string): Promise<PaymentResult> {
     const ref = normaliseRef(orderRef);
     const o = ref ? await store.getOrder(ref) : null;
     if (!o) return { state: 'not_found', message: 'No order with that reference.' };

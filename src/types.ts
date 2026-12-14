@@ -30,6 +30,7 @@ export interface Order {
   // when and why the hold ended, so a repeat question gets the real history back
   releasedAt?: string;
   releaseReason?: 'cancelled' | 'expired' | 'failed';
+  receipt?: string; // Paystack's transaction id, once paid
 }
 
 export type CheckoutResult =
@@ -64,6 +65,11 @@ export type PaymentState =
   | 'not_found'
   | 'unavailable';
 
+export interface PastCheck {
+  at: string;
+  state: PaymentState;
+}
+
 export interface PaymentResult {
   state: PaymentState;
   orderRef?: string;
@@ -76,5 +82,10 @@ export interface PaymentResult {
   alreadyCancelled?: boolean;
   cancelledAtLagos?: string;
   otherOpenOrders?: { orderRef: string; item: string }[];
+  // two things the agent can't know without really checking. the skill makes it quote them.
+  checkedAtLagos?: string;
+  receipt?: string;
+  // what the agent already did on this order. Chord doesn't show it its own past tool calls.
+  history?: string;
   message: string;
 }
