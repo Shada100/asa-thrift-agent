@@ -1,6 +1,6 @@
 # Deployment field notes
 
-Three Chord problems first, the ones that cost the most time or would cost the next builder. Then what Paystack taught me, then the small stuff. Everything here happened on 22 October 2026 while building and running this agent. Where another builder had already reported something publicly, I say so and what I saw myself.
+Three Chord problems first, the ones that cost the most time or would cost the next builder. Then what Paystack taught me, then the small stuff. Everything here happened on 22 October 2026 while building and running this agent. I went back over notes 1 and 2 on 14 December, and those updates are dated. Where another builder had already reported something publicly, I say so and what I saw myself.
 
 ## 1. The agent kept "confessing" to mistakes it never made, because it can't see its own past tool calls
 
@@ -33,7 +33,8 @@ For a payments agent this is the worst thing it can say. The customer stops beli
 **What I'd change in Chord.**
 - Include previous turns' tool calls and results in the replayed history, or at least a one-line summary per call.
 - Offer `thread:read` and `memory:read` on the API key screen.
-- Put tool *results*, not just tool names, in the `steps` that `/v1/external-chat/messages` returns. With those, this would have been a ten-minute diagnosis instead of an afternoon.
+
+**Correction, 14 December.** I had also asked for tool *results* in the `steps` that `/v1/external-chat/messages` returns. They're already there: each step carries the instruction, the result, whether it succeeded and how long it took. My own script only printed the step titles, so I missed it. The mistake was mine, and reading the raw response would have shortened this diagnosis.
 
 ## 2. Pinning a teammate to its tool server is API-only, and the API won't give you the id
 
@@ -43,13 +44,17 @@ For a payments agent this is the worst thing it can say. The customer stops beli
 
 **What I did.** I opened the browser's network tab on the Custom tools page and copied the id from the `mcp-servers` response. Then `npm run chord -- pin <teammate> <server>` and a read-back: `mcp_server_ids = ["mcp-e610c1f6-…"]`.
 
-**What's still wrong.** The workspace's default "Chord Assistant" keeps an empty assignment, which means it *also* gets the shop's payment tools. The docs are explicit that an empty list "is not a way to deny MCP access". There is no way to say "none".
+**What was still wrong in October.** The workspace's default "Chord Assistant" keeps an empty assignment, which means it *also* gets the shop's payment tools. The docs are explicit that an empty list "is not a way to deny MCP access". There is no way to say "none".
 
-**What I'd change in Chord.**
+**What I'd change in Chord (written in October).**
 - Show the server id in the app.
 - Add MCP scopes to the key screen.
 - Add a per-teammate MCP picker in Teammate settings → Tools.
 - Make "all servers" an explicit choice instead of what an empty list silently means.
+
+**Update, 14 December: the main problem here is fixed.** Chord's docs now say new teammates start with no tool servers, and an empty list means none. There's also a direct way to read and set the list, `GET` and `PUT /v1/teammates/{id}/mcp-servers`, which I've read both of my teammates through. Two things I can add:
+- My default "Chord Assistant" is older than the change, and the shop's server is now on its list. Teammates that existed before the change are worth checking by hand.
+- My API key still gets `403 Missing required permission: mcp:read` when it lists servers. I haven't rechecked whether the app now shows the server id.
 
 ## 3. Everything the model writes goes to the customer, including its working
 
